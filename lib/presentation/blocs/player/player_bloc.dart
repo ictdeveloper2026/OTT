@@ -21,6 +21,8 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
     on<PlayerSpeedChanged>(_onSpeedChanged);
     on<PlayerEpisodeChanged>(_onEpisodeChanged);
     on<PlayerProgressSynced>(_onProgressSync);
+    on<PlayerPlaybackEventOccurred>(_onPlaybackEvent);
+    on<PlayerQoeEventOccurred>(_onQoeEvent);
     on<PlayerFullscreenToggled>(_onFullscreen);
     on<PlayerControlsToggled>(_onControlsToggle);
   }
@@ -103,6 +105,30 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
         duration: event.duration,
       );
     } catch (_) {}
+  }
+
+  Future<void> _onPlaybackEvent(PlayerPlaybackEventOccurred event, Emitter<PlayerState> emit) async {
+    if (state is! PlayerReady) return;
+    final s = state as PlayerReady;
+    await _repository.recordPlaybackEvent(
+      contentId: s.content.id,
+      type: event.type,
+      position: event.position,
+      seekTo: event.seekTo,
+      episodeId: s.episodeId,
+    );
+  }
+
+  Future<void> _onQoeEvent(PlayerQoeEventOccurred event, Emitter<PlayerState> emit) async {
+    if (state is! PlayerReady) return;
+    final s = state as PlayerReady;
+    await _repository.recordQoeEvent(
+      contentId: s.content.id,
+      type: event.type,
+      valueMs: event.valueMs,
+      position: event.position,
+      episodeId: s.episodeId,
+    );
   }
 
   void _onFullscreen(PlayerFullscreenToggled event, Emitter<PlayerState> emit) {

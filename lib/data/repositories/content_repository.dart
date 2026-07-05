@@ -82,6 +82,44 @@ class ContentRepository {
     );
   }
 
+  /// Best-effort granular playback telemetry. Never throws — analytics must not break playback.
+  Future<void> recordPlaybackEvent({
+    required String contentId,
+    required String type,
+    required int position,
+    int? seekTo,
+    String? episodeId,
+  }) async {
+    try {
+      await _api.recordPlaybackEvent(
+        contentId: contentId,
+        type: type,
+        positionSeconds: position,
+        seekToSeconds: seekTo,
+        episodeId: episodeId,
+      );
+    } catch (_) {}
+  }
+
+  /// Best-effort QoE telemetry (startup/rebuffer/playback_error). Never throws.
+  Future<void> recordQoeEvent({
+    required String contentId,
+    required String type,
+    required int valueMs,
+    required int position,
+    String? episodeId,
+  }) async {
+    try {
+      await _api.recordQoeEvent(
+        contentId: contentId,
+        type: type,
+        valueMs: valueMs,
+        positionSeconds: position,
+        episodeId: episodeId,
+      );
+    } catch (_) {}
+  }
+
   Future<List<Content>> getContinueWatching() async {
     final resp = await _api.getContinueWatching();
     return resp.map((e) => Content.fromJson(e)).toList();

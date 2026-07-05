@@ -25,6 +25,7 @@ class ApiService {
         'Accept': 'application/json',
         'X-App-Version': AppConstants.appVersion,
         'X-Platform': AppConstants.platform,
+        'X-Device-Type': AppConstants.deviceType,
       },
     ));
     _dio.interceptors.addAll([
@@ -244,6 +245,24 @@ class ApiService {
         'watchedSeconds': positionSeconds, 'totalSeconds': durationSeconds, 'episodeId': episodeId,
       });
 
+  /// Fire-and-forget granular playback telemetry (play/pause/seek/resume/complete) for first-party
+  /// analytics. Best-effort: callers swallow failures so telemetry never disrupts playback.
+  Future<void> recordPlaybackEvent({
+    required String contentId, required String type, required int positionSeconds, int? seekToSeconds, String? episodeId,
+  }) =>
+      _dio.post('/contents/$contentId/events', data: {
+        'type': type, 'positionSeconds': positionSeconds, 'seekToSeconds': seekToSeconds, 'episodeId': episodeId,
+      });
+
+  /// Fire-and-forget Quality-of-Experience telemetry: startup time / rebuffer stall (valueMs) or a
+  /// playback_error. Feeds the studio QoE dashboard. Best-effort — never disrupts playback.
+  Future<void> recordQoeEvent({
+    required String contentId, required String type, required int valueMs, required int positionSeconds, String? episodeId,
+  }) =>
+      _dio.post('/contents/$contentId/qoe', data: {
+        'type': type, 'valueMs': valueMs, 'positionSeconds': positionSeconds, 'episodeId': episodeId,
+      });
+
   // ── Live ──
   Future<List<dynamic>> getLiveStreams() async => (_map(await _dio.get('/live'))['items'] as List?) ?? const [];
   Future<Map<String, dynamic>> getLiveStream(String streamId) async => _map(await _dio.get('/live/$streamId'));
@@ -305,6 +324,18 @@ class ApiService {
   Future<List<dynamic>> adminGetTopContent({int limit = 10}) async =>
       _list(await _dio.get('/admin/analytics/top-content', queryParameters: {'limit': limit}));
   Future<List<dynamic>> adminGetRegions() async => _list(await _dio.get('/admin/analytics/regions'));
+  // First-party viewer-behaviour reports.
+  Future<Map<String, dynamic>> adminGetTimeOfDay({String period = '30d'}) async =>
+      _map(await _dio.get('/admin/analytics/time-of-day', queryParameters: {'period': period}));
+  Future<List<dynamic>> adminGetGenreConsumption({String period = '30d'}) async =>
+      _list(await _dio.get('/admin/analytics/genres', queryParameters: {'period': period}));
+  Future<List<dynamic>> adminGetDeviceBreakdown({String period = '30d'}) async =>
+      _list(await _dio.get('/admin/analytics/devices', queryParameters: {'period': period}));
+  Future<Map<String, dynamic>> adminGetEngagement(String contentId, {int bucketSeconds = 30, String period = '90d'}) async =>
+      _map(await _dio.get('/admin/analytics/engagement/$contentId',
+          queryParameters: {'bucketSeconds': bucketSeconds, 'period': period}));
+  Future<Map<String, dynamic>> adminGetQoe({String period = '30d'}) async =>
+      _map(await _dio.get('/admin/analytics/qoe', queryParameters: {'period': period}));
   Future<List<dynamic>> adminGetPlans() async => _list(await _dio.get('/admin/plans'));
   Future<void> adminCreatePlan(Map<String, dynamic> data) => _dio.post('/admin/plans', data: data);
   Future<void> adminUpdatePlan(String id, Map<String, dynamic> data) => _dio.put('/admin/plans/$id', data: data);

@@ -65,6 +65,28 @@ class PlayerProgressSynced extends PlayerEvent {
   List<Object?> get props => [contentId, episodeId, position, duration];
 }
 
+/// A granular playback telemetry signal (play/pause/seek/resume/complete) observed from the
+/// underlying player, forwarded to first-party analytics. [seekTo] is set only for seeks.
+class PlayerPlaybackEventOccurred extends PlayerEvent {
+  final String type;
+  final int position;
+  final int? seekTo;
+  const PlayerPlaybackEventOccurred({required this.type, required this.position, this.seekTo});
+  @override
+  List<Object?> get props => [type, position, seekTo];
+}
+
+/// A Quality-of-Experience measurement (startup/rebuffer/playback_error). [valueMs] is the metric
+/// value — startup time or stall duration in ms; 0 for errors.
+class PlayerQoeEventOccurred extends PlayerEvent {
+  final String type;
+  final int valueMs;
+  final int position;
+  const PlayerQoeEventOccurred({required this.type, required this.valueMs, required this.position});
+  @override
+  List<Object?> get props => [type, valueMs, position];
+}
+
 class PlayerFullscreenToggled extends PlayerEvent {
   final bool isFullscreen;
   const PlayerFullscreenToggled({required this.isFullscreen});

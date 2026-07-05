@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
 
 class AppConstants {
   AppConstants._();
@@ -6,7 +6,34 @@ class AppConstants {
   static const String appName = 'StreamVault';
   static const String appVersion = '1.0.0';
   static const int buildNumber = 1;
-  static const String platform = 'flutter';
+
+  // Real OS/form-factor, sent as X-Platform / X-Device-Type so first-party analytics can break
+  // views down by platform and device (otherwise every event reads a useless literal "flutter").
+  static String get platform {
+    if (kIsWeb) return 'web';
+    switch (defaultTargetPlatform) {
+      case TargetPlatform.android: return 'android';
+      case TargetPlatform.iOS: return 'ios';
+      case TargetPlatform.macOS: return 'macos';
+      case TargetPlatform.windows: return 'windows';
+      case TargetPlatform.linux: return 'linux';
+      default: return 'other';
+    }
+  }
+
+  // Coarse form factor. TV builds are Android under the hood, so this stays a best-effort hint;
+  // web/desktop report their own category and mobile OSes report "mobile".
+  static String get deviceType {
+    if (kIsWeb) return 'web';
+    switch (defaultTargetPlatform) {
+      case TargetPlatform.android:
+      case TargetPlatform.iOS: return 'mobile';
+      case TargetPlatform.macOS:
+      case TargetPlatform.windows:
+      case TargetPlatform.linux: return 'desktop';
+      default: return 'other';
+    }
+  }
 
   // API
   // One codebase, both environments — resolved at runtime so no code edits when switching:

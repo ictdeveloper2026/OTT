@@ -232,12 +232,29 @@ class _AdminAnalyticsScreenState extends State<AdminAnalyticsScreen> {
   List<Map<String, dynamic>> _revenue = [];
   List<Map<String, dynamic>> _topContent = [];
   List<Map<String, dynamic>> _regions = [];
+  List<Map<String, dynamic>> _genres = [];
+  List<Map<String, dynamic>> _devices = [];
+  Map<String, dynamic> _timeOfDay = {};
+  Map<String, dynamic> _qoe = {};
   bool _loading = true;
   String? _error;
+  String _period = '30d';
+
+  // Period options offered by the selector; every value is accepted by the period-scoped endpoints.
+  static const _periods = {'7d': '7 days', '30d': '30 days', '90d': '90 days', '365d': '1 year'};
+
+  static List<Map<String, dynamic>> _mapList(dynamic v) =>
+      (v as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
 
   @override
   void initState() {
     super.initState();
+    _load();
+  }
+
+  void _changePeriod(String period) {
+    if (period == _period) return;
+    setState(() => _period = period);
     _load();
   }
 
@@ -246,16 +263,24 @@ class _AdminAnalyticsScreenState extends State<AdminAnalyticsScreen> {
     try {
       final results = await Future.wait([
         _api.getAdminStats(),
-        _api.getAdminAnalytics(period: '30d'),
+        _api.getAdminAnalytics(period: _period),
         _api.adminGetTopContent(limit: 10),
         _api.adminGetRegions(),
+        _api.adminGetGenreConsumption(period: _period),
+        _api.adminGetDeviceBreakdown(period: _period),
+        _api.adminGetTimeOfDay(period: _period),
+        _api.adminGetQoe(period: _period),
       ]);
       if (!mounted) return;
       setState(() {
         _stats = results[0] as Map<String, dynamic>;
-        _revenue = (results[1] as List).map((e) => Map<String, dynamic>.from(e)).toList();
-        _topContent = (results[2] as List).map((e) => Map<String, dynamic>.from(e)).toList();
-        _regions = (results[3] as List).map((e) => Map<String, dynamic>.from(e)).toList();
+        _revenue = _mapList(results[1]);
+        _topContent = _mapList(results[2]);
+        _regions = _mapList(results[3]);
+        _genres = _mapList(results[4]);
+        _devices = _mapList(results[5]);
+        _timeOfDay = results[6] as Map<String, dynamic>;
+        _qoe = results[7] as Map<String, dynamic>;
         _loading = false;
       });
     } catch (e) {
@@ -267,8 +292,44 @@ class _AdminAnalyticsScreenState extends State<AdminAnalyticsScreen> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).extension<OttColors>()!;
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) return _ErrorView(message: _error!, onRetry: _load);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _periodSelector(colors),
+      Expanded(
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _error != null
+                ? _ErrorView(message: _error!, onRetry: _load)
+                : _content(colors),
+      ),
+    ]);
+  }
+
+  // Segmented time-range control; keeps its place while data reloads underneath.
+  Widget _periodSelector(OttColors colors) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+        child: Row(children: [
+          for (final entry in _periods.entries)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: ChoiceChip(
+                label: Text(entry.value),
+                selected: _period == entry.key,
+                onSelected: _loading ? null : (_) => _changePeriod(entry.key),
+                showCheckmark: false,
+                selectedColor: colors.primary,
+                backgroundColor: colors.surface,
+                labelStyle: TextStyle(
+                  color: _period == entry.key ? Colors.white : colors.textSecondary,
+                  fontSize: 12,
+                  fontWeight: _period == entry.key ? FontWeight.w600 : FontWeight.normal,
+                ),
+                side: BorderSide(color: _period == entry.key ? colors.primary : colors.textSecondary.withOpacity(0.3)),
+              ),
+            ),
+        ]),
+      );
+
+  Widget _content(OttColors colors) {
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -283,24 +344,30 @@ class _AdminAnalyticsScreenState extends State<AdminAnalyticsScreen> {
           ],
         ),
         const SizedBox(height: 20),
-        Text('Revenue (last 30 days)', style: TextStyle(color: colors.textPrimary, fontWeight: FontWeight.bold, fontSize: 16)),
+        Text('Revenue (last ${_periods[_period]})', style: TextStyle(color: colors.textPrimary, fontWeight: FontWeight.bold, fontSize: 16)),
         const SizedBox(height: 4),
         Text('This month so far: ${_money(_stats['monthlyRevenue'])}', style: TextStyle(color: colors.textSecondary, fontSize: 12)),
         const SizedBox(height: 12),
         _RevenueBars(data: _revenue),
         const SizedBox(height: 20),
         Text('Top content by views', style: TextStyle(color: colors.textPrimary, fontWeight: FontWeight.bold, fontSize: 16)),
+        Text('Tap a title to see where viewers pause & skip', style: TextStyle(color: colors.textSecondary, fontSize: 11)),
         const SizedBox(height: 8),
         if (_topContent.isEmpty)
           Text('No view data yet', style: TextStyle(color: colors.textSecondary, fontSize: 12))
         else
-          ..._topContent.asMap().entries.map((e) => Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Row(children: [
-                  SizedBox(width: 24, child: Text('#${e.key + 1}', style: TextStyle(color: colors.primary, fontWeight: FontWeight.bold))),
-                  Expanded(child: Text((e.value['title'] ?? '').toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: colors.textPrimary))),
-                  Text('${e.value['views'] ?? 0} views', style: TextStyle(color: colors.textSecondary, fontSize: 12)),
-                ]),
+          ..._topContent.asMap().entries.map((e) => InkWell(
+                onTap: () => _showEngagement(e.value),
+                borderRadius: BorderRadius.circular(8),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(children: [
+                    SizedBox(width: 24, child: Text('#${e.key + 1}', style: TextStyle(color: colors.primary, fontWeight: FontWeight.bold))),
+                    Expanded(child: Text((e.value['title'] ?? '').toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: colors.textPrimary))),
+                    Text('${e.value['views'] ?? 0} views', style: TextStyle(color: colors.textSecondary, fontSize: 12)),
+                    Icon(Icons.chevron_right, color: colors.textSecondary, size: 18),
+                  ]),
+                ),
               )),
         const SizedBox(height: 20),
         Text('Top regions', style: TextStyle(color: colors.textPrimary, fontWeight: FontWeight.bold, fontSize: 16)),
@@ -323,7 +390,133 @@ class _AdminAnalyticsScreenState extends State<AdminAnalyticsScreen> {
               ]),
             );
           }),
+
+        // ── What genres they binge ──
+        const SizedBox(height: 24),
+        Text('What genres they binge', style: TextStyle(color: colors.textPrimary, fontWeight: FontWeight.bold, fontSize: 16)),
+        Text('Watch-time share by genre (last ${_periods[_period]})', style: TextStyle(color: colors.textSecondary, fontSize: 11)),
+        const SizedBox(height: 8),
+        if (_genres.isEmpty)
+          Text('No watch-time data yet', style: TextStyle(color: colors.textSecondary, fontSize: 12))
+        else
+          ..._genres.take(8).map((g) {
+            final share = ((g['sharePercent'] ?? 0) as num).toDouble();
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 5),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Expanded(child: Text((g['genre'] ?? 'Unknown').toString(), style: TextStyle(color: colors.textPrimary, fontSize: 13))),
+                  Text('${(g['watchHours'] ?? 0)} h · ${share.round()}%', style: TextStyle(color: colors.textSecondary, fontSize: 12)),
+                ]),
+                const SizedBox(height: 4),
+                LinearProgressIndicator(value: (share / 100).clamp(0.0, 1.0), backgroundColor: colors.background, color: Colors.deepPurpleAccent, minHeight: 4, borderRadius: BorderRadius.circular(2)),
+              ]),
+            );
+          }),
+
+        // ── When viewers watch ──
+        const SizedBox(height: 24),
+        Text('When viewers watch', style: TextStyle(color: colors.textPrimary, fontWeight: FontWeight.bold, fontSize: 16)),
+        const SizedBox(height: 12),
+        _HourHistogram(byHour: _mapList(_timeOfDay['byHour'] ?? const []), colors: colors),
+        const SizedBox(height: 16),
+        _WeekdayBars(byDayOfWeek: _mapList(_timeOfDay['byDayOfWeek'] ?? const []), colors: colors),
+
+        // ── Devices & platforms ──
+        const SizedBox(height: 24),
+        Text('Devices & platforms', style: TextStyle(color: colors.textPrimary, fontWeight: FontWeight.bold, fontSize: 16)),
+        const SizedBox(height: 8),
+        if (_devices.isEmpty)
+          Text('No device data yet', style: TextStyle(color: colors.textSecondary, fontSize: 12))
+        else
+          ...(() {
+            final total = _devices.fold<num>(0, (s, x) => s + ((x['count'] ?? 0) as num));
+            return _devices.take(8).map((d) {
+              final count = (d['count'] ?? 0) as num;
+              final pct = total == 0 ? 0.0 : count / total;
+              final label = '${d['deviceType'] ?? 'unknown'} · ${d['platform'] ?? 'unknown'}';
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 5),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(children: [
+                    Expanded(child: Text(label, style: TextStyle(color: colors.textPrimary, fontSize: 13))),
+                    Text('${(pct * 100).round()}%', style: TextStyle(color: colors.textSecondary, fontSize: 12)),
+                  ]),
+                  const SizedBox(height: 4),
+                  LinearProgressIndicator(value: pct.toDouble(), backgroundColor: colors.background, color: Colors.tealAccent.shade700, minHeight: 4, borderRadius: BorderRadius.circular(2)),
+                ]),
+              );
+            });
+          })(),
+
+        // ── Playback quality (QoE) ──
+        const SizedBox(height: 24),
+        Text('Playback quality (QoE)', style: TextStyle(color: colors.textPrimary, fontWeight: FontWeight.bold, fontSize: 16)),
+        Text('Startup, rebuffering & errors — the strongest churn signal', style: TextStyle(color: colors.textSecondary, fontSize: 11)),
+        const SizedBox(height: 10),
+        ...(() {
+          final s = Map<String, dynamic>.from(_qoe['summary'] ?? const {});
+          num q(String k) => (s[k] ?? 0) as num;
+          if (s.isEmpty || (q('startupSamples') == 0 && q('rebufferCount') == 0 && q('errorCount') == 0)) {
+            return [Text('No playback-quality data yet', style: TextStyle(color: colors.textSecondary, fontSize: 12))];
+          }
+          final byPlatform = _mapList(_qoe['byPlatform'] ?? const []);
+          return <Widget>[
+            Row(children: [
+              Expanded(child: _qoeTile(colors, 'Avg startup', '${(q('avgStartupMs') / 1000).toStringAsFixed(1)}s', Icons.hourglass_top, Colors.blueAccent)),
+              const SizedBox(width: 10),
+              Expanded(child: _qoeTile(colors, 'Rebuffers/hr', q('rebuffersPerHour').toStringAsFixed(2), Icons.sync_problem, Colors.orangeAccent)),
+              const SizedBox(width: 10),
+              Expanded(child: _qoeTile(colors, 'Errors', '${q('errorCount')}', Icons.error_outline, Colors.redAccent)),
+            ]),
+            const SizedBox(height: 8),
+            Text('${q('slowStartups')} slow starts (>4s) · avg stall ${(q('avgStallMs') / 1000).toStringAsFixed(1)}s · ${q('watchHours')}h watched',
+                style: TextStyle(color: colors.textSecondary, fontSize: 11)),
+            if (byPlatform.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text('By platform', style: TextStyle(color: colors.textPrimary, fontWeight: FontWeight.w600, fontSize: 13)),
+              const SizedBox(height: 4),
+              ...byPlatform.map((p) => Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(children: [
+                      Expanded(child: Text((p['platform'] ?? 'unknown').toString(), style: TextStyle(color: colors.textPrimary, fontSize: 13))),
+                      Text('${((p['avgStartupMs'] ?? 0) as num) / 1000 == 0 ? '—' : '${(((p['avgStartupMs'] ?? 0) as num) / 1000).toStringAsFixed(1)}s'} start · ${p['rebufferCount'] ?? 0} rebuf · ${p['errorCount'] ?? 0} err',
+                          style: TextStyle(color: colors.textSecondary, fontSize: 12)),
+                    ]),
+                  )),
+            ],
+          ];
+        })(),
+
+        const SizedBox(height: 24),
       ]),
+    );
+  }
+
+  Widget _qoeTile(OttColors colors, String label, String value, IconData icon, Color color) => Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(color: colors.surface, borderRadius: BorderRadius.circular(12)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Icon(icon, color: color, size: 20),
+          const SizedBox(height: 8),
+          Text(value, style: TextStyle(color: colors.textPrimary, fontSize: 18, fontWeight: FontWeight.bold)),
+          Text(label, style: TextStyle(color: colors.textSecondary, fontSize: 11)),
+        ]),
+      );
+
+  // Loads and shows pause/skip hotspots for a single title in a bottom sheet.
+  void _showEngagement(Map<String, dynamic> content) {
+    final id = (content['id'] ?? '').toString();
+    if (id.isEmpty) return;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _EngagementSheet(
+        api: _api,
+        contentId: id,
+        title: (content['title'] ?? 'Title').toString(),
+      ),
     );
   }
 
@@ -337,6 +530,236 @@ class _AdminAnalyticsScreenState extends State<AdminAnalyticsScreen> {
           Text(label, style: TextStyle(color: colors.textSecondary, fontSize: 11)),
         ]),
       );
+}
+
+// 24-bar hour-of-day histogram (0–23) with a peak-hour callout.
+class _HourHistogram extends StatelessWidget {
+  final List<Map<String, dynamic>> byHour;
+  final OttColors colors;
+  const _HourHistogram({required this.byHour, required this.colors});
+
+  @override
+  Widget build(BuildContext context) {
+    final counts = List<int>.filled(24, 0);
+    for (final e in byHour) {
+      final h = ((e['hour'] ?? 0) as num).toInt();
+      if (h >= 0 && h < 24) counts[h] = ((e['count'] ?? 0) as num).toInt();
+    }
+    final maxCount = counts.fold<int>(0, (m, c) => c > m ? c : m);
+    if (maxCount == 0) {
+      return Text('No viewing activity yet', style: TextStyle(color: colors.textSecondary, fontSize: 12));
+    }
+    final peak = counts.indexOf(maxCount);
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('Peak: ${_hourLabel(peak)}', style: TextStyle(color: colors.textSecondary, fontSize: 11)),
+      const SizedBox(height: 6),
+      SizedBox(
+        height: 90,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            for (var h = 0; h < 24; h++)
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 1),
+                  child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
+                    Container(
+                      height: (counts[h] / maxCount * 78).clamp(2.0, 78.0),
+                      decoration: BoxDecoration(
+                        color: h == peak ? colors.primary : colors.primary.withOpacity(0.4),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ]),
+                ),
+              ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 4),
+      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+        for (final l in ['12a', '6a', '12p', '6p', '11p'])
+          Text(l, style: TextStyle(color: colors.textSecondary, fontSize: 10)),
+      ]),
+    ]);
+  }
+
+  String _hourLabel(int h) {
+    final period = h < 12 ? 'am' : 'pm';
+    final display = h % 12 == 0 ? 12 : h % 12;
+    return '$display$period';
+  }
+}
+
+// Sun–Sat horizontal activity bars.
+class _WeekdayBars extends StatelessWidget {
+  final List<Map<String, dynamic>> byDayOfWeek;
+  final OttColors colors;
+  const _WeekdayBars({required this.byDayOfWeek, required this.colors});
+
+  static const _labels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+  @override
+  Widget build(BuildContext context) {
+    final counts = List<int>.filled(7, 0);
+    for (final e in byDayOfWeek) {
+      final d = ((e['dayOfWeek'] ?? 0) as num).toInt();
+      if (d >= 0 && d < 7) counts[d] = ((e['count'] ?? 0) as num).toInt();
+    }
+    final maxCount = counts.fold<int>(0, (m, c) => c > m ? c : m);
+    if (maxCount == 0) return const SizedBox.shrink();
+
+    return Column(children: [
+      for (var d = 0; d < 7; d++)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: Row(children: [
+            SizedBox(width: 34, child: Text(_labels[d], style: TextStyle(color: colors.textSecondary, fontSize: 12))),
+            Expanded(
+              child: LinearProgressIndicator(
+                value: counts[d] / maxCount,
+                backgroundColor: colors.background,
+                color: colors.primary.withOpacity(0.7),
+                minHeight: 8,
+                borderRadius: BorderRadius.circular(4),
+              ),
+            ),
+          ]),
+        ),
+    ]);
+  }
+}
+
+// Bottom sheet: pause/skip hotspots along a single title's timeline.
+class _EngagementSheet extends StatefulWidget {
+  final ApiService api;
+  final String contentId;
+  final String title;
+  const _EngagementSheet({required this.api, required this.contentId, required this.title});
+
+  @override
+  State<_EngagementSheet> createState() => _EngagementSheetState();
+}
+
+class _EngagementSheetState extends State<_EngagementSheet> {
+  List<Map<String, dynamic>> _hotspots = [];
+  int _bucketSeconds = 30;
+  int _sampled = 0;
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final res = await widget.api.adminGetEngagement(widget.contentId);
+      if (!mounted) return;
+      setState(() {
+        _bucketSeconds = ((res['bucketSeconds'] ?? 30) as num).toInt();
+        _sampled = ((res['sampled'] ?? 0) as num).toInt();
+        _hotspots = (res['hotspots'] as List? ?? const [])
+            .map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() { _error = '$e'; _loading = false; });
+    }
+  }
+
+  String _mmss(int seconds) {
+    final m = (seconds ~/ 60).toString();
+    final s = (seconds % 60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).extension<OttColors>()!;
+    final maxVal = _hotspots.fold<int>(1, (m, h) {
+      final v = (((h['pauses'] ?? 0) as num) + ((h['skips'] ?? 0) as num)).toInt();
+      return v > m ? v : m;
+    });
+
+    return DraggableScrollableSheet(
+      initialChildSize: 0.7,
+      minChildSize: 0.4,
+      maxChildSize: 0.95,
+      expand: false,
+      builder: (context, scrollController) => Container(
+        decoration: BoxDecoration(
+          color: colors.surface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: colors.textSecondary.withOpacity(0.4), borderRadius: BorderRadius.circular(2)))),
+          const SizedBox(height: 12),
+          Text('Engagement hotspots', style: TextStyle(color: colors.textPrimary, fontWeight: FontWeight.bold, fontSize: 16)),
+          Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: colors.textSecondary, fontSize: 13)),
+          const SizedBox(height: 4),
+          Row(children: [
+            _legendDot(Colors.orangeAccent, 'Pause', colors),
+            const SizedBox(width: 16),
+            _legendDot(Colors.redAccent, 'Skip', colors),
+          ]),
+          const SizedBox(height: 12),
+          Expanded(
+            child: Builder(builder: (_) {
+              if (_loading) return const Center(child: CircularProgressIndicator());
+              if (_error != null) return Center(child: Text(_error!, style: TextStyle(color: colors.textSecondary)));
+              if (_hotspots.isEmpty) {
+                return Center(child: Text('No pause/skip events captured yet', style: TextStyle(color: colors.textSecondary, fontSize: 13)));
+              }
+              return ListView.builder(
+                controller: scrollController,
+                itemCount: _hotspots.length,
+                itemBuilder: (_, i) {
+                  final h = _hotspots[i];
+                  final pos = ((h['positionSeconds'] ?? 0) as num).toInt();
+                  final pauses = ((h['pauses'] ?? 0) as num).toInt();
+                  final skips = ((h['skips'] ?? 0) as num).toInt();
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 5),
+                    child: Row(children: [
+                      SizedBox(width: 74, child: Text('${_mmss(pos)}–${_mmss(pos + _bucketSeconds)}', style: TextStyle(color: colors.textSecondary, fontSize: 11))),
+                      Expanded(
+                        child: Row(children: [
+                          if (pauses > 0)
+                            Flexible(flex: pauses, child: Container(height: 14, decoration: BoxDecoration(color: Colors.orangeAccent, borderRadius: BorderRadius.circular(2)))),
+                          if (skips > 0)
+                            Flexible(flex: skips, child: Container(height: 14, margin: EdgeInsets.only(left: pauses > 0 ? 2 : 0), decoration: BoxDecoration(color: Colors.redAccent, borderRadius: BorderRadius.circular(2)))),
+                          Flexible(flex: (maxVal - pauses - skips).clamp(0, maxVal), child: const SizedBox()),
+                        ]),
+                      ),
+                      const SizedBox(width: 8),
+                      SizedBox(width: 28, child: Text('${pauses + skips}', textAlign: TextAlign.right, style: TextStyle(color: colors.textPrimary, fontSize: 12))),
+                    ]),
+                  );
+                },
+              );
+            }),
+          ),
+          if (!_loading && _error == null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text('Based on $_sampled recent events · ${_bucketSeconds}s buckets', style: TextStyle(color: colors.textSecondary, fontSize: 11)),
+            ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _legendDot(Color color, String label, OttColors colors) => Row(mainAxisSize: MainAxisSize.min, children: [
+        Container(width: 10, height: 10, decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(2))),
+        const SizedBox(width: 5),
+        Text(label, style: TextStyle(color: colors.textSecondary, fontSize: 12)),
+      ]);
 }
 
 // ── Admin Revenue Screen ───────────────────────────────────────────────────────
