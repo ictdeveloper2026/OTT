@@ -12,6 +12,26 @@ import '../../widgets/admin/track_manager.dart';
 
 enum VideoSourceType { hls, youtube, vimeo }
 
+/// Pulls the 11-char YouTube id out of whatever an admin pastes — a full watch URL
+/// (incl. &list=…), youtu.be, /embed/, /shorts/, an <iframe> embed, or a bare id.
+/// Falls back to the raw trimmed input so the backend can have a second try.
+String extractYouTubeId(String input) {
+  final s = input.trim();
+  if (s.isEmpty) return '';
+  if (RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(s)) return s;
+  final m = RegExp(r'(?:youtu\.be/|[?&]v=|/embed/|/shorts/|/v/)([A-Za-z0-9_-]{11})').firstMatch(s);
+  return m != null ? m.group(1)! : s;
+}
+
+/// Same idea for Vimeo — accepts vimeo.com/123, player.vimeo.com/video/123, or a bare numeric id.
+String extractVimeoId(String input) {
+  final s = input.trim();
+  if (s.isEmpty) return '';
+  if (RegExp(r'^\d+$').hasMatch(s)) return s;
+  final m = RegExp(r'vimeo\.com/(?:video/)?(\d+)').firstMatch(s);
+  return m != null ? m.group(1)! : s;
+}
+
 class ContentUploadScreen extends StatefulWidget {
   final String? contentId;
   const ContentUploadScreen({super.key, this.contentId});
@@ -120,6 +140,10 @@ class _ContentUploadScreenState extends State<ContentUploadScreen> {
 
   Future<void> _saveContent() async {
     if (!_formKey.currentState!.validate()) return;
+    // Normalize whatever was pasted into the video fields down to clean ids (and reflect it in the UI).
+    if (_ytIdCtrl.text.trim().isNotEmpty) _ytIdCtrl.text = extractYouTubeId(_ytIdCtrl.text);
+    if (_trailerYtCtrl.text.trim().isNotEmpty) _trailerYtCtrl.text = extractYouTubeId(_trailerYtCtrl.text);
+    if (_vimeoIdCtrl.text.trim().isNotEmpty) _vimeoIdCtrl.text = extractVimeoId(_vimeoIdCtrl.text);
     setState(() => _saving = true);
     try {
       final api = sl<ApiService>();
@@ -267,7 +291,7 @@ class _ContentUploadScreenState extends State<ContentUploadScreen> {
             // ── Trailer ──
             const SectionHeader(title: 'Trailer'),
             const SizedBox(height: 12),
-            _field(_trailerYtCtrl, 'YouTube Trailer Video ID', hint: 'e.g. dQw4w9WgXcQ'),
+            _field(_trailerYtCtrl, 'YouTube Trailer (link or ID)', hint: 'Paste any YouTube link, embed code, or ID'),
             const SizedBox(height: 24),
 
             // ── Video Source ──
@@ -325,9 +349,9 @@ class _ContentUploadScreenState extends State<ContentUploadScreen> {
     switch (_videoSource) {
       case VideoSourceType.youtube:
         return Column(key: const ValueKey('yt'), children: [
-          _field(_ytIdCtrl, 'YouTube Video ID *', hint: 'e.g. dQw4w9WgXcQ', required: true),
+          _field(_ytIdCtrl, 'YouTube video (link or ID) *', hint: 'Paste any YouTube link, embed code, or ID', required: true),
           const SizedBox(height: 8),
-          _InfoBox(icon: Icons.info_outline, color: colors.accent, text: 'Video will be embedded using YouTube Player API. Ensure the video is unlisted or public.'),
+          _InfoBox(icon: Icons.info_outline, color: colors.accent, text: 'Paste a full YouTube link, embed code, or just the ID — we extract it automatically. The video must be public or unlisted.'),
         ]);
       case VideoSourceType.vimeo:
         return Column(key: const ValueKey('vimeo'), children: [
